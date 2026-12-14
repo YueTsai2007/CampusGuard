@@ -4,7 +4,7 @@ Windows 有线校园网自动登录工具，适配深澜北区联通页面。每
 
 ## 下载与使用
 
-[下载最新版 ZIP](../../releases/latest/download/CampusGuard-win-x64.zip) · [查看所有版本](../../releases)
+[下载最新版 ZIP](./CampusGuard-win-x64.zip)
 
 1. 在 Windows 10 或 11 x64 上解压到固定目录，运行 `CampusGuard.exe`。需要 .NET Framework 4.8 和 [WebView2 Evergreen Runtime](https://developer.microsoft.com/microsoft-edge/webview2/)。
 2. 插好校园网网线，输入自己的账号和密码，按需勾选开机启动和自动重连，点击“保存并登录”。已经在线时不会验证密码。
@@ -29,3 +29,4 @@ Windows 有线校园网自动登录工具，适配深澜北区联通页面。每
 ```
 
 首次构建从 NuGet 下载指定版本的 WebView2 SDK 并校验 SHA-256。产物为 `CampusGuard.exe`。微软组件的许可和声明见 [WebView2-LICENSE.txt](WebView2-LICENSE.txt) 和 [WebView2-NOTICE.txt](WebView2-NOTICE.txt)，仅适用于对应第三方组件。
+
