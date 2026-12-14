@@ -1,0 +1,8 @@
+*.exe
+*.zip
+*.bin
+*.log
+sdk/
+browser/
+status.txt
+.vs/
