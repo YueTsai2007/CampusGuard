@@ -48,17 +48,51 @@ class Boot {
   Application.Run(new App(quiet));return 0;
  }
 }
+class CampusNetwork {
+ public static readonly string[] Names={"有线网络","SZTU","SZTU-student"};
+ [DllImport("wlanapi.dll")]static extern uint WlanOpenHandle(uint version,IntPtr reserved,out uint negotiated,out IntPtr handle);
+ [DllImport("wlanapi.dll")]static extern uint WlanQueryInterface(IntPtr h,ref Guid id,int opcode,IntPtr reserved,out uint size,out IntPtr data,IntPtr type);
+ [DllImport("wlanapi.dll")]static extern void WlanFreeMemory(IntPtr data);
+ [DllImport("wlanapi.dll")]static extern uint WlanCloseHandle(IntPtr h,IntPtr reserved);
+ // Prefix of WLAN_CONNECTION_ATTRIBUTES through the association SSID.
+ [StructLayout(LayoutKind.Sequential,CharSet=CharSet.Unicode)]
+ struct Connection {
+  public int state,mode;
+  [MarshalAs(UnmanagedType.ByValTStr,SizeConst=256)]public string profile;
+  public uint length;
+  [MarshalAs(UnmanagedType.ByValArray,SizeConst=32)]public byte[] ssid;
+ }
+ public static bool Match(int mode,NetworkInterfaceType type,string name){
+  if(mode==0)return type==NetworkInterfaceType.Ethernet;
+  return mode>0&&mode<Names.Length&&type==NetworkInterfaceType.Wireless80211&&name==Names[mode];
+ }
+ public static string Connected(string adapter){
+  Guid g=new Guid(adapter);uint negotiated,size;IntPtr h,data=IntPtr.Zero;
+  var result=WlanOpenHandle(2,IntPtr.Zero,out negotiated,out h);
+  if(result!=0)throw new System.ComponentModel.Win32Exception((int)result);
+  try{
+   const int CurrentConnection=7;
+   result=WlanQueryInterface(h,ref g,CurrentConnection,IntPtr.Zero,out size,out data,IntPtr.Zero);
+   if(result!=0)throw new System.ComponentModel.Win32Exception((int)result);
+   if(data==IntPtr.Zero||size<Marshal.SizeOf(typeof(Connection)))return null;
+   var c=(Connection)Marshal.PtrToStructure(data,typeof(Connection));
+   return c.state==1&&c.length<=32?Encoding.ASCII.GetString(c.ssid,0,(int)c.length):null;
+  }finally{if(data!=IntPtr.Zero)WlanFreeMemory(data);WlanCloseHandle(h,IntPtr.Zero);}
+ }
+}
 class Link {
  public string ip,key;
  [DllImport("iphlpapi.dll")]static extern int SendARP(uint dest,uint src,byte[] mac,ref int len);
  [DllImport("iphlpapi.dll")]static extern int GetBestInterface(uint dest,out int index);
  static uint Num(IPAddress a){return BitConverter.ToUInt32(a.GetAddressBytes(),0);}
  public const string root="http://172.19.0.5";
- public static Link Find(){
+ public static Link Find(int mode=0){
   int idx;if(GetBestInterface(Num(IPAddress.Parse("172.19.0.5")),out idx)!=0)return null;
-  foreach(var n in NetworkInterface.GetAllNetworkInterfaces().OrderByDescending(x=>x.OperationalStatus==OperationalStatus.Up && x.NetworkInterfaceType==NetworkInterfaceType.Ethernet && x.GetIPProperties().GetIPv4Properties().Index==idx)){
-   if(n.NetworkInterfaceType!=NetworkInterfaceType.Ethernet||n.OperationalStatus!=OperationalStatus.Up)continue;
+  foreach(var n in NetworkInterface.GetAllNetworkInterfaces().OrderByDescending(x=>x.OperationalStatus==OperationalStatus.Up && x.Supports(NetworkInterfaceComponent.IPv4) && x.GetIPProperties().GetIPv4Properties().Index==idx)){
+   if(n.OperationalStatus!=OperationalStatus.Up||!n.Supports(NetworkInterfaceComponent.IPv4))continue;
+   if(mode!=0&&n.NetworkInterfaceType!=NetworkInterfaceType.Wireless80211)continue;
    var p=n.GetIPProperties();var v=p.GetIPv4Properties();if(v==null||Regex.IsMatch(n.Description,"VPN|VMware|Virtual|Hyper-V|TAP|Tunnel",RegexOptions.IgnoreCase))continue;
+   if(!CampusNetwork.Match(mode,n.NetworkInterfaceType,mode==0?null:CampusNetwork.Connected(n.Id)))continue;
    foreach(var g in p.GatewayAddresses.Where(x=>x.Address.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork))
    foreach(var a in p.UnicastAddresses.Where(x=>x.Address.AddressFamily==System.Net.Sockets.AddressFamily.InterNetwork)){
     int len=6;var mac=new byte[6];
@@ -94,7 +128,7 @@ class Link {
  }
 }
 class Config{
- public string User,Password,Key;public bool Auto;
+ public string User,Password,Key;public bool Auto;public int Mode;
  public static string file=Path.Combine(Boot.dir,"settings.bin");
  public byte[] Pack(){return ProtectedData.Protect(Encoding.UTF8.GetBytes(new Json().Serialize(this)),null,DataProtectionScope.CurrentUser);}
  public static Config Unpack(byte[] b){return new Json().Deserialize<Config>(Encoding.UTF8.GetString(ProtectedData.Unprotect(b,null,DataProtectionScope.CurrentUser)));}
@@ -104,6 +138,7 @@ class App:ApplicationContext{
  static string log=Path.Combine(Boot.dir,"status.txt");
  Form f=new Form();TextBox user=new TextBox(),pass=new TextBox();
  CheckBox start=new CheckBox(),auto=new CheckBox();
+ ComboBox network=new ComboBox{DropDownStyle=ComboBoxStyle.DropDownList};
  Label status=new Label();Button save=new Button(),clear=new Button();
  NotifyIcon tray=new NotifyIcon();Timer timer=new Timer{Interval=30000};
  Config cfg;bool busy,paused;int failures;DateTime next;string last="";
@@ -123,19 +158,24 @@ class App:ApplicationContext{
  }
  void Show(){f.Show();f.WindowState=FormWindowState.Normal;f.Activate();}
  public App(bool quiet){
-  f.Text=title+" 1.2.0";f.ClientSize=new Size(430,410);f.Font=new Font("Microsoft YaHei UI",10);
+  f.Text=title+" 1.3.0";f.ClientSize=new Size(430,458);f.Font=new Font("Microsoft YaHei UI",10);
   f.BackColor=Color.White;f.FormBorderStyle=FormBorderStyle.FixedDialog;f.MaximizeBox=false;f.StartPosition=FormStartPosition.CenterScreen;
   var heading=new Label{Font=new Font(f.Font.FontFamily,16,FontStyle.Bold)};
-  Add(heading,"校园网守护  /  北区联通",24,20,380,39);
-  Add(status,"请在学校插好网线后保存",26,65,385,42);status.ForeColor=Color.Teal;
-  Add(new Label(),"账号",26,117,60,28);Add(user,"",90,114,310,30);
-  Add(new Label(),"密码",26,160,60,28);Add(pass,"",90,157,310,30);pass.UseSystemPasswordChar=true;
-  Add(start,"登录 Windows 后自动启动",26,200,355,27);
-  Add(auto,"每 30 秒检测，掉线时自动登录",26,230,380,27);
-  Add(new Label{ForeColor=Color.DimGray},"密码留空沿用已保存的密码。保存将绑定有线网关，账号密码由 Windows 加密。学校使用 HTTP，仅限可信校园网。",26,270,380,65);
-  Add(clear,"清除配置",26,345,120,40);Add(save,"保存并登录",165,345,235,40);
+  Add(heading,"校园网守护",24,20,380,39);
+  Add(status,"请先连接要使用的校园网络",26,65,385,42);status.ForeColor=Color.Teal;
+  Add(new Label(),"网络",26,117,60,28);Add(network,"",90,114,310,30);
+  network.Items.AddRange(CampusNetwork.Names);
+  Add(new Label(),"账号",26,165,60,28);Add(user,"",90,162,310,30);
+  Add(new Label(),"密码",26,208,60,28);Add(pass,"",90,205,310,30);pass.UseSystemPasswordChar=true;
+  Add(start,"登录 Windows 后自动启动",26,248,355,27);
+  Add(auto,"每 30 秒检测，掉线时自动登录",26,278,380,27);
+  Add(new Label{ForeColor=Color.DimGray},"仅适配北区联通。密码留空沿用原密码，凭据由 Windows 加密。学校使用 HTTP，请仅在可信校园网保存。",26,318,380,65);
+  Add(clear,"清除配置",26,393,120,40);Add(save,"保存并登录",165,393,235,40);
   save.FlatStyle=FlatStyle.Flat;save.BackColor=Color.Teal;save.ForeColor=Color.White;f.AcceptButton=save;
   try{if(File.Exists(Config.file))cfg=Config.Unpack(File.ReadAllBytes(Config.file));}catch{Report("配置无法读取，请重新填写");}
+  if(cfg!=null&&(cfg.Mode<0||cfg.Mode>=CampusNetwork.Names.Length))cfg=null;
+  network.SelectedIndex=cfg==null?0:cfg.Mode;
+  network.SelectedIndexChanged+=(o,e)=>Report(network.SelectedIndex==0?"请插好校园网网线后保存":"请先在 Windows 连接 "+network.Text+" 后保存");
   start.Checked=cfg==null||Registry.GetValue(@"HKEY_CURRENT_USER\"+run,id,null)!=null;
   auto.Checked=cfg==null||cfg.Auto;
   if(cfg!=null){user.Text=cfg.User;pass.Text="";Report("已保存密码，留空可沿用");}
@@ -153,16 +193,16 @@ class App:ApplicationContext{
   menu.Items.Add("查看运行日志",null,(o,e)=>{if(File.Exists(log))System.Diagnostics.Process.Start("notepad.exe","\""+log+"\"");});
   menu.Items.Add("退出",null,(o,e)=>{timer.Stop();tray.Dispose();ExitThread();});
   tray.Icon=f.Icon=SystemIcons.Information;tray.ContextMenuStrip=menu;tray.Visible=true;tray.DoubleClick+=(o,e)=>Show();
-  f.FormClosing+=(o,e)=>{if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;pass.Clear();f.Hide();}};
+  f.FormClosing+=(o,e)=>{if(e.CloseReason==CloseReason.UserClosing){e.Cancel=true;pass.Clear();network.SelectedIndex=cfg==null?0:cfg.Mode;f.Hide();}};
   save.Click+=(o,e)=>{
    string u=Regex.Replace(user.Text.Trim(),"@cucc$","",RegexOptions.IgnoreCase);
    string p=pass.Text;if(p==""&&cfg!=null&&u==cfg.User)p=cfg.Password;
    if(u==""||p==""||u.Contains("@")){Report("请填写北区联通账号和密码");return;}
-   Check(true,new Config{User=u,Password=p,Auto=auto.Checked});
+   Check(true,new Config{User=u,Password=p,Mode=network.SelectedIndex,Auto=auto.Checked});
   };
   clear.Click+=(o,e)=>{
    if(MessageBox.Show("删除本机账号、密码、日志和启动项？",title,MessageBoxButtons.YesNo)!=DialogResult.Yes)return;
-   try{Startup(false);File.Delete(Config.file);File.Delete(Config.file+".new");File.Delete(log);cfg=null;user.Clear();pass.Clear();start.Checked=false;Report("配置已清除");}catch{Report("清除失败，请检查权限");}
+   try{Startup(false);File.Delete(Config.file);File.Delete(Config.file+".new");File.Delete(log);cfg=null;network.SelectedIndex=0;user.Clear();pass.Clear();start.Checked=false;Report("配置已清除");}catch{Report("清除失败，请检查权限");}
   };
   timer.Tick+=(o,e)=>Check(false,null);timer.Start();
   if(!quiet||cfg==null)Show();
@@ -171,15 +211,18 @@ class App:ApplicationContext{
  async void Check(bool manual,Config edit){
   if(busy)return;
   if(edit==null&&cfg==null){if(manual)Show();return;}
+  if(!manual&&network.SelectedIndex!=cfg.Mode&&f.Visible)return;
   if(!manual&&(paused||!cfg.Auto||DateTime.UtcNow<next||failures>=3))return;
-  busy=true;save.Enabled=clear.Enabled=false;
+  busy=true;network.Enabled=save.Enabled=clear.Enabled=false;
   try{
-   var l=await Task.Run(()=>Link.Find());
-   if(l==null){Report("未检测到可用的有线网关");return;}
+   int mode=(edit??cfg).Mode;
+   string label=CampusNetwork.Names[mode];
+   var l=await Task.Run(()=>Link.Find(mode));
+   if(l==null){Report(mode==0?"未检测到可用的有线网关":"未连接 "+label+" 或尚未获取网关");return;}
    if(edit==null&&cfg.Key!=l.key){Report("网关已变，若在学校请重新保存");return;}
    string state=await Task.Run(()=>l.State(edit==null?cfg.User:edit.User));
    if(state=="different"&&edit==null){Report("已在线，但当前账号与保存账号不同");return;}
-   if(edit==null&&state=="ok"){failures=0;Report("有线校园网已认证");return;}
+   if(edit==null&&state=="ok"){failures=0;Report(label+" 已认证");return;}
    if(edit==null&&state!="not_online_error"){Report("校园网未返回明确状态，稍后重试");return;}
    string url=await Task.Run(()=>l.Page());
    if(url==null){Report("未确认北区联通页面，已跳过");return;}
@@ -197,15 +240,15 @@ class App:ApplicationContext{
    if(state=="different"){Report("配置已保存，当前在线账号不同");return;}
    if(state=="ok"){Report("已保存 · 校园网已认证，未重复登录");return;}
    if(state!="not_online_error"){Report("认证状态未知，已跳过");return;}
-   if(await Task.Run(()=>l.Internet())){Report("有线外网可用，未提交登录");return;}
+   if(await Task.Run(()=>l.Internet())){Report(label+" 外网可用，未提交登录");return;}
    if(!manual&&paused)return;
    Report("正在登录校园网");
    failures++;next=DateTime.UtcNow.AddMinutes(2);
    if(await Login(l,url,cfg,()=>manual||!paused)){
     failures=0;next=DateTime.MinValue;Report("校园网认证成功");
    }else Report(failures>=3?"已暂停，请查看日志后重新保存":"未确认成功，请查看上一条日志");
-  }catch(CryptographicException){Report("Windows 加密失败，未保存新密码");}catch(Exception ex){Report("异常类型 "+ex.GetType().Name);Report(failures>=3?"已暂停，请检查设置后重新保存":"操作失败，请检查网络、权限或 WebView2");}
-  finally{busy=false;clear.Enabled=save.Enabled=true;}
+  }catch(System.ComponentModel.Win32Exception ex){Report(ex.NativeErrorCode==5?"无法读取 Wi-Fi 名称，请检查 Windows 定位权限":"无线查询失败，错误码 "+ex.NativeErrorCode);}catch(CryptographicException){Report("Windows 加密失败，未保存新密码");}catch(Exception ex){Report("异常类型 "+ex.GetType().Name);Report(failures>=3?"已暂停，请检查设置后重新保存":"操作失败，请检查网络、权限或 WebView2");}
+  finally{busy=false;network.Enabled=clear.Enabled=save.Enabled=true;}
  }
  static bool loader;
  bool visibleTest;
@@ -221,7 +264,7 @@ class App:ApplicationContext{
   if(fields.Contains("E2531"))return "学校拒绝：用户不存在 E2531";
   if(fields.Contains("E2620"))return "学校拒绝：在线设备已满 E2620";
   if(fields.Contains("E2532"))return "认证间隔过短 E2532";
-  if(fields.Contains("E2833"))return "需重新获取有线地址 E2833";
+  if(fields.Contains("E2833"))return "需重新获取网络地址 E2833";
   if(fields.Contains("E2806"))return "学校拒绝：套餐不匹配 E2806";
   if(fields.Contains("user_must_modify_password"))return "学校拒绝：需要先修改密码";
   if(fields.Contains("ip_already_online_error"))return "学校提示此 IP 已在线";
@@ -283,7 +326,8 @@ class App:ApplicationContext{
     if(await w.ExecuteScriptAsync(@"(()=>{const b=document.getElementById('login-account');return !!(b&&window.jQuery&&jQuery._data(b,'events')?.click?.length&&!b.disabled&&b.getClientRects().length)})()")=="true"){ready=true;break;}
    }
    if(!ready){Report("登录按钮未加载完成，未提交");return false;}
-   if(!await Task.Run(()=>{var now=Link.Find();return now!=null&&now.key==l.key&&now.ip==l.ip&&now.State()=="not_online_error";})||!allowed()||w.Source!=url){Report("网络或认证状态变化，取消提交");return false;}
+   if(!await Task.Run(()=>{var now=Link.Find(c.Mode);return now!=null&&now.key==l.key&&now.ip==l.ip&&now.State()=="not_online_error";})||!allowed()||w.Source!=url){Report("网络或认证状态变化，取消提交");return false;}
+   if(await w.ExecuteScriptAsync("window.CONFIG && window.CONFIG.ip")!=new Json().Serialize(l.ip)){Report("页面 IP 与所选网卡不符，已取消");return false;}
    if(await w.ExecuteScriptAsync(Script(c))!="true"){Report("登录表单未就绪，未提交");return false;}
    Report("已点击登录，等待学校确认");
    for(int i=0;i<16;i++){
