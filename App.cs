@@ -73,10 +73,12 @@ class CampusNetwork {
   try{
    const int CurrentConnection=7;
    result=WlanQueryInterface(h,ref g,CurrentConnection,IntPtr.Zero,out size,out data,IntPtr.Zero);
+   // ERROR_NOT_FOUND (1168) / ERROR_INVALID_STATE (5023): this adapter is disconnected; keep scanning others.
+   if(result==1168||result==5023)return null;
    if(result!=0)throw new System.ComponentModel.Win32Exception((int)result);
    if(data==IntPtr.Zero||size<Marshal.SizeOf(typeof(Connection)))return null;
    var c=(Connection)Marshal.PtrToStructure(data,typeof(Connection));
-   return c.state==1&&c.length<=32?Encoding.ASCII.GetString(c.ssid,0,(int)c.length):null;
+   return c.state==1&&c.length<=32?Encoding.UTF8.GetString(c.ssid,0,(int)c.length):null;
   }finally{if(data!=IntPtr.Zero)WlanFreeMemory(data);WlanCloseHandle(h,IntPtr.Zero);}
  }
 }
@@ -88,7 +90,7 @@ class Link {
  public const string root="http://172.19.0.5";
  public static Link Find(int mode=0){
   int idx;if(GetBestInterface(Num(IPAddress.Parse("172.19.0.5")),out idx)!=0)return null;
-  foreach(var n in NetworkInterface.GetAllNetworkInterfaces().OrderByDescending(x=>x.OperationalStatus==OperationalStatus.Up && x.Supports(NetworkInterfaceComponent.IPv4) && x.GetIPProperties().GetIPv4Properties().Index==idx)){
+  foreach(var n in NetworkInterface.GetAllNetworkInterfaces().OrderByDescending(x=>{if(x.OperationalStatus!=OperationalStatus.Up||!x.Supports(NetworkInterfaceComponent.IPv4))return false;var ipv4=x.GetIPProperties().GetIPv4Properties();return ipv4!=null&&ipv4.Index==idx;})){
    if(n.OperationalStatus!=OperationalStatus.Up||!n.Supports(NetworkInterfaceComponent.IPv4))continue;
    if(mode!=0&&n.NetworkInterfaceType!=NetworkInterfaceType.Wireless80211)continue;
    var p=n.GetIPProperties();var v=p.GetIPv4Properties();if(v==null||Regex.IsMatch(n.Description,"VPN|VMware|Virtual|Hyper-V|TAP|Tunnel",RegexOptions.IgnoreCase))continue;
@@ -123,6 +125,7 @@ class Link {
   var raw=Get(root+"/cgi-bin/rad_user_info?callback=cb&_="+DateTime.UtcNow.Ticks,true);
   var m=Regex.Match(raw,"^cb\\((.*)\\);?$");if(!m.Success)return "";
   var data=new Json().Deserialize<System.Collections.Generic.Dictionary<string,object>>(m.Groups[1].Value);
+  if(data==null||!data.ContainsKey("error"))return "";
   if(expected!=null&&Convert.ToString(data["error"])=="ok"&&data.ContainsKey("user_name")&&!String.Equals(Regex.Replace(Convert.ToString(data["user_name"]),"@cucc$","",RegexOptions.IgnoreCase),expected,StringComparison.OrdinalIgnoreCase))return "different";
   return Convert.ToString(data["error"]);
  }
@@ -148,7 +151,7 @@ class App:ApplicationContext{
   }
  }
  void Report(string msg){
-  status.Text=msg;tray.Text=title+" · "+msg;
+  status.Text=msg;string tip=title+" · "+msg;tray.Text=tip.Length>63?tip.Substring(0,63):tip;
   if(last==msg)return;last=msg;
   try{if(File.Exists(log)&&new FileInfo(log).Length>131072)File.Delete(log);
    File.AppendAllText(log,DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss")+"  "+msg+Environment.NewLine);}catch{}
@@ -256,6 +259,7 @@ class App:ApplicationContext{
   int a=body.IndexOf('{'),b=body.LastIndexOf('}');
   if(a<0||b<a)return "认证回执格式异常";
   var d=new Json().Deserialize<System.Collections.Generic.Dictionary<string,object>>(body.Substring(a,b-a+1));
+  if(d==null)return "认证回执格式异常";
   string fields="";
   foreach(string k in new[]{"ecode","error","error_msg","ploy_msg","res","suc_msg"}){
    if(d.ContainsKey(k))fields+=" "+Convert.ToString(d[k]);
@@ -320,14 +324,21 @@ class App:ApplicationContext{
    await w.AddScriptToExecuteOnDocumentCreatedAsync("if(location.origin==='http://172.19.0.5'){document.cookie='lang=zh-CN; path=/';}");
    w.Navigate(url);
    if(await Task.WhenAny(t.Task,Task.Delay(16000))!=t.Task||!await t.Task){Report("浏览器加载登录页失败");return false;}
+   if(host.IsDisposed){Report("登录窗口已关闭");return false;}
    bool ready=false;
    for(int i=0;i<30;i++){
     await Task.Delay(350);
+    if(host.IsDisposed){Report("登录窗口已关闭");return false;}
     if(await w.ExecuteScriptAsync(@"(()=>{const b=document.getElementById('login-account');return !!(b&&window.jQuery&&jQuery._data(b,'events')?.click?.length&&!b.disabled&&b.getClientRects().length)})()")=="true"){ready=true;break;}
    }
    if(!ready){Report("登录按钮未加载完成，未提交");return false;}
-   if(!await Task.Run(()=>{var now=Link.Find(c.Mode);return now!=null&&now.key==l.key&&now.ip==l.ip&&now.State()=="not_online_error";})||!allowed()||w.Source!=url){Report("网络或认证状态变化，取消提交");return false;}
+   if(host.IsDisposed){Report("登录窗口已关闭");return false;}
+   if(!await Task.Run(()=>{var now=Link.Find(c.Mode);return now!=null&&now.key==l.key&&now.ip==l.ip&&now.State()=="not_online_error";})||!allowed()){Report("网络或认证状态变化，取消提交");return false;}
+   if(host.IsDisposed){Report("登录窗口已关闭");return false;}
+   if(w.Source!=url){Report("网络或认证状态变化，取消提交");return false;}
+   if(host.IsDisposed){Report("登录窗口已关闭");return false;}
    if(await w.ExecuteScriptAsync("window.CONFIG && window.CONFIG.ip")!=new Json().Serialize(l.ip)){Report("页面 IP 与所选网卡不符，已取消");return false;}
+   if(host.IsDisposed){Report("登录窗口已关闭");return false;}
    if(await w.ExecuteScriptAsync(Script(c))!="true"){Report("登录表单未就绪，未提交");return false;}
    Report("已点击登录，等待学校确认");
    for(int i=0;i<16;i++){
@@ -339,6 +350,7 @@ class App:ApplicationContext{
      if(msg.Contains("E2532")){next=DateTime.UtcNow.AddSeconds(15);return false;}
     }
     if(await Task.Run(()=>l.State())=="ok")return true;
+    if(host.IsDisposed){Report("登录窗口已关闭");return false;}
     var reason=await w.ExecuteScriptAsync(@"(()=>{const t=document.body.innerText;if(/密码错误|密码不正确|用户名或密码|帐[号戶]或密码|账号或密码|认证失败|用户不存在/.test(t))return 1;if(/超过最大|在线数量|终端数量|设备数超/.test(t))return 2;return 0;})()");
     if(reason=="1"||reason=="2"){failures=3;Report(reason=="1"?"学校提示认证失败，请核对账号密码":"学校提示在线设备限制");return false;}
    }
