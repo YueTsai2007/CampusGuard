@@ -29,12 +29,15 @@ func TestPortalSignatureHeaderValidation(t *testing.T) {
 		{"valid", validFlag, validServer, ""},
 		{"valid_uppercase_values", sp("SRUN_BX1"), sp("SRUN3K"), ""},
 		{"valid_flag_1", sp("1"), validServer, ""},
-		{"missing_flag", nil, validServer, "signature"},
-		{"missing_server", validFlag, nil, "signature"},
-		{"forged_flag", sp("fake-flag"), validServer, "signature"},
-		{"forged_server", validFlag, sp("nginx/1.0"), "signature"},
-		{"empty_flag", sp(""), validServer, "signature"},
-		{"empty_server", validFlag, sp(""), "signature"},
+		{"valid_flag_only", validFlag, nil, ""},
+		{"valid_server_only", nil, validServer, ""},
+		{"missing_both", nil, nil, "signature"},
+		{"forged_flag_valid_server", sp("fake-flag"), validServer, ""},
+		{"valid_flag_forged_server", validFlag, sp("nginx/1.0"), ""},
+		{"forged_both", sp("fake-flag"), sp("nginx/1.0"), "signature"},
+		{"empty_flag_valid_server", sp(""), validServer, ""},
+		{"valid_flag_empty_server", validFlag, sp(""), ""},
+		{"empty_both", sp(""), sp(""), "signature"},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -98,6 +101,53 @@ func TestPortalSignatureHeaderValidation(t *testing.T) {
 			t.Errorf("ValidSrunServer(%q) = true, want false", v)
 		}
 	}
+}
+
+func TestPortalProbeSZTURedirectSignature(t *testing.T) {
+	const (
+		srunFlag = "SRun portal server golang version"
+		pageHTML = `<html><body>sztu portal</body></html>`
+	)
+
+	run := func(t *testing.T, flagOnFinal bool) {
+		t.Helper()
+		ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			switch r.URL.Path {
+			case "/":
+				w.Header().Set("Server", "nginx")
+				w.Header().Set("SRunFlag", srunFlag)
+				w.Header().Set("Location", "/index_1.html")
+				w.WriteHeader(http.StatusFound)
+			case "/index_1.html":
+				w.Header().Set("Server", "nginx")
+				if flagOnFinal {
+					w.Header().Set("SRunFlag", srunFlag)
+				}
+				w.Header().Set("Content-Type", "text/html")
+				_, _ = w.Write([]byte(pageHTML))
+			default:
+				http.NotFound(w, r)
+			}
+		}))
+		defer ts.Close()
+
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		probe, err := network.ProbePortal(ctx, ts.Client(), ts.URL)
+		if err != nil {
+			t.Fatalf("ProbePortal expected success for SZTU 302 portal, got %v", err)
+		}
+		if probe.ACID != "1" {
+			t.Errorf("ACID = %q, want 1 from index_1.html path fallback", probe.ACID)
+		}
+	}
+
+	t.Run("srunflag_on_302_and_200", func(t *testing.T) {
+		run(t, true)
+	})
+	t.Run("srunflag_on_302_only", func(t *testing.T) {
+		run(t, false)
+	})
 }
 
 func TestPortalProbeRejectsCrossHostRedirect(t *testing.T) {

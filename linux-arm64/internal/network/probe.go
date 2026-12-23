@@ -56,12 +56,13 @@ type PortalProbe struct {
 }
 
 var (
-	reACID1 = regexp.MustCompile(`(?i)name\s*=\s*["']ac_id["'][^>]*?value\s*=\s*["']([^"']+)["']`)
-	reACID2 = regexp.MustCompile(`(?i)value\s*=\s*["']([^"']+)["'][^>]*?name\s*=\s*["']ac_id["']`)
-	reACID3 = regexp.MustCompile(`(?i)\bac_id\s*[:=]\s*["']?([A-Za-z0-9_-]+)`)
-	reIP1   = regexp.MustCompile(`(?i)name\s*=\s*["'](?:ip|user_ip|online_ip|client_ip)["'][^>]*?value\s*=\s*["'](\d{1,3}(?:\.\d{1,3}){3})["']`)
-	reIP2   = regexp.MustCompile(`(?i)value\s*=\s*["'](\d{1,3}(?:\.\d{1,3}){3})["'][^>]*?name\s*=\s*["'](?:ip|user_ip|online_ip|client_ip)["']`)
-	reIP3   = regexp.MustCompile(`(?i)["']?(?:online_ip|user_ip|client_ip|ip)["']?\s*[:=]\s*["'](\d{1,3}(?:\.\d{1,3}){3})["']`)
+	reACID1     = regexp.MustCompile(`(?i)name\s*=\s*["']ac_id["'][^>]*?value\s*=\s*["']([^"']+)["']`)
+	reACID2     = regexp.MustCompile(`(?i)value\s*=\s*["']([^"']+)["'][^>]*?name\s*=\s*["']ac_id["']`)
+	reACID3     = regexp.MustCompile(`(?i)\bac_id\s*[:=]\s*["']?([A-Za-z0-9_-]+)`)
+	reIndexHTML = regexp.MustCompile(`index_(\d+)\.html`)
+	reIP1       = regexp.MustCompile(`(?i)name\s*=\s*["'](?:ip|user_ip|online_ip|client_ip)["'][^>]*?value\s*=\s*["'](\d{1,3}(?:\.\d{1,3}){3})["']`)
+	reIP2       = regexp.MustCompile(`(?i)value\s*=\s*["'](\d{1,3}(?:\.\d{1,3}){3})["'][^>]*?name\s*=\s*["'](?:ip|user_ip|online_ip|client_ip)["']`)
+	reIP3       = regexp.MustCompile(`(?i)["']?(?:online_ip|user_ip|client_ip|ip)["']?\s*[:=]\s*["'](\d{1,3}(?:\.\d{1,3}){3})["']`)
 )
 
 // ValidSRunFlag checks the SRunFlag header value for Srun portal traits.
@@ -88,7 +89,40 @@ func extractACID(body string) string {
 			return strings.TrimSpace(m[1])
 		}
 	}
+	return ""
+}
+
+func extractACIDFromPath(path string) string {
+	if m := reIndexHTML.FindStringSubmatch(path); len(m) > 1 {
+		return m[1]
+	}
+	return ""
+}
+
+func resolveACID(body, path string) string {
+	if acid := extractACID(body); acid != "" {
+		return acid
+	}
+	if acid := extractACIDFromPath(path); acid != "" {
+		return acid
+	}
 	return "1"
+}
+
+// portalHasSrunSignature reports whether any response in the redirect chain
+// carries a valid SRunFlag or Srun-Server header. Real SZTU portals may send
+// only SRunFlag on the initial same-host 302.
+func portalHasSrunSignature(resp *http.Response) bool {
+	for cur := resp; cur != nil; {
+		if ValidSRunFlag(cur.Header.Get("SRunFlag")) || ValidSrunServer(cur.Header.Get("Srun-Server")) {
+			return true
+		}
+		if cur.Request == nil {
+			break
+		}
+		cur = cur.Request.Response
+	}
+	return false
 }
 
 func extractPortalClientIP(body string) string {
@@ -100,8 +134,9 @@ func extractPortalClientIP(body string) string {
 	return ""
 }
 
-// ProbePortal performs the portal homepage request, validates SRunFlag and
-// Srun-Server response headers, and extracts ac_id/client IP.
+// ProbePortal performs the portal homepage request, validates SRunFlag or
+// Srun-Server response headers across the redirect chain, and extracts
+// ac_id/client IP.
 func ProbePortal(ctx context.Context, client *http.Client, baseURL string) (*PortalProbe, error) {
 	if client == nil {
 		client = &http.Client{Timeout: defaultRequestTimeout}
@@ -130,9 +165,7 @@ func ProbePortal(ctx context.Context, client *http.Client, baseURL string) (*Por
 	if resp.StatusCode != http.StatusOK {
 		return nil, &ProbeError{Reason: "unreachable", Err: fmt.Errorf("status %d", resp.StatusCode)}
 	}
-	flag := resp.Header.Get("SRunFlag")
-	server := resp.Header.Get("Srun-Server")
-	if !ValidSRunFlag(flag) || !ValidSrunServer(server) {
+	if !portalHasSrunSignature(resp) {
 		return nil, &ProbeError{Reason: "signature"}
 	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, MaxResponseBody+1))
@@ -143,8 +176,12 @@ func ProbePortal(ctx context.Context, client *http.Client, baseURL string) (*Por
 		body = body[:MaxResponseBody]
 	}
 	html := string(body)
+	path := ""
+	if resp.Request != nil && resp.Request.URL != nil {
+		path = resp.Request.URL.Path
+	}
 	return &PortalProbe{
-		ACID:     extractACID(html),
+		ACID:     resolveACID(html, path),
 		ClientIP: extractPortalClientIP(html),
 	}, nil
 }
