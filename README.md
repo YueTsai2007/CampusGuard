@@ -40,7 +40,19 @@ Windows 校园网自动登录工具（1.3.0），适配深澜北区联通页面�
 
 面向 ARM64 Linux（树莓派、ARM 服务器等）的纯 Go 实现，源码位于 [`linux-arm64/`](linux-arm64/)。程序以无头守护进程运行，提供 CLI，并内嵌本地 Web 管理界面，默认地址为 `http://127.0.0.1:17219`。可用 systemd 托管，无需桌面环境、.NET 或 WebView2。
 
-预编译包：[CampusGuard-linux-arm64.tar.gz](release/CampusGuard-linux-arm64.tar.gz)（含静态链接的 `aarch64` 二进制 `campusguard`、`campusguard.service`、`config.example.json` 与 `DEPLOY.md`）。SHA-256：`60e023c9e44461516d6b18ace35fc83cc44f222c27402096eebf9f4618bb7c2e`。部署步骤见包内 `DEPLOY.md` 或 [`linux-arm64/docs/DEPLOY.md`](linux-arm64/docs/DEPLOY.md)。
+预编译包：[CampusGuard-linux-arm64.tar.gz](release/CampusGuard-linux-arm64.tar.gz)（含静态链接的 `aarch64` 二进制 `campusguard`、`campusguard.service`、`config.example.json`、`install.sh` 与 `DEPLOY.md`）。SHA-256：`3526bf78e2eb60633975c5838ea1fa6a55e233e236487956bfe201b2ff691598`。部署步骤见包内 `DEPLOY.md` 或 [`linux-arm64/docs/DEPLOY.md`](linux-arm64/docs/DEPLOY.md)。
+
+在 ARM64 Linux 上一键安装并设置 systemd 开机自启：
+
+```bash
+tar -xzf CampusGuard-linux-arm64.tar.gz && cd CampusGuard-linux-arm64 && sudo bash install.sh
+```
+
+安装完成后，本机 Web 管理界面为 `http://127.0.0.1:17219`。卸载（默认保留 `/etc/campusguard`）：
+
+```bash
+sudo bash install.sh --uninstall
+```
 
 从源码交叉编译 ARM64 静态二进制：
 

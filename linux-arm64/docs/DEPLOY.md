@@ -14,6 +14,7 @@ CampusGuard 是一个单文件静态 Go 二进制程序，用于在校园网（S
 | `release/campusguard-linux-arm64.sha256` | 可执行文件 SHA-256 校验值 |
 | `deploy/campusguard.service` | systemd 服务单元 |
 | `deploy/config.example.json` | 示例配置（不含任何敏感明文值） |
+| `deploy/install.sh` | 一键安装 / 卸载脚本（发布包内位于解压目录根） |
 | `docs/DEPLOY.md` | 本部署文档 |
 
 构建发布产物：
@@ -26,6 +27,33 @@ sha256sum -c release/campusguard-linux-arm64.sha256 --ignore-missing
 ```
 
 ## 2. 安装（ARM64 Linux）
+
+### 2.0 一键安装（推荐）
+
+发布包解压后，在 ARM64 Linux 上执行：
+
+```bash
+tar -xzf CampusGuard-linux-arm64.tar.gz && cd CampusGuard-linux-arm64 && sudo bash install.sh
+```
+
+脚本会检查架构（`aarch64`/`arm64`）、创建 `campusguard` 系统用户与目录、安装二进制和 systemd 单元，并执行 `systemctl enable --now campusguard` 实现开机自启。已有 `/etc/campusguard/config.json` 不会被覆盖。安装完成后可在本机打开 `http://127.0.0.1:17219`。
+
+仓库内也可从源码目录安装（需先构建二进制）：
+
+```bash
+bash linux-arm64/scripts/build-arm64.sh
+sudo bash linux-arm64/deploy/install.sh
+```
+
+非 ARM64 机器仅测试安装流程时可加 `--force`。卸载：
+
+```bash
+sudo bash install.sh --uninstall
+# 同时删除 /etc/campusguard 中的配置与凭据：
+sudo bash install.sh --uninstall --purge
+```
+
+以下小节给出与脚本等价的手工步骤。
 
 ### 2.1 安装二进制
 
@@ -230,6 +258,20 @@ sudo -u campusguard campusguard status
 ## 6. 卸载
 
 卸载默认**保留**配置与凭据，避免误删；只有用户显式执行清除命令时才删除凭据。
+
+一键卸载（保留 `/etc/campusguard`）：
+
+```bash
+sudo bash install.sh --uninstall
+```
+
+同时删除配置与凭据目录：
+
+```bash
+sudo bash install.sh --uninstall --purge
+```
+
+手工卸载：
 
 ```bash
 # 停止并禁用服务
