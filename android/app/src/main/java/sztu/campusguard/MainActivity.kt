@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.HandlerThread
+import android.view.View
 import android.widget.ArrayAdapter
 import android.widget.Button
 import android.widget.EditText
@@ -30,6 +31,10 @@ class MainActivity : Activity() {
     private lateinit var permHint: TextView
     private lateinit var workerThread: HandlerThread
     private lateinit var worker: Handler
+    private lateinit var permButton: Button
+    private var permissionRequestInFlight = false
+    private var askedNotificationPermission = false
+    private var loggedLocationGranted = false
 
     private val listener: (String, String) -> Unit = { st, log ->
         status.text = st
@@ -53,6 +58,7 @@ class MainActivity : Activity() {
         logView = findViewById(R.id.logText)
         logScroll = findViewById(R.id.logScroll)
         permHint = findViewById(R.id.permHint)
+        permButton = findViewById(R.id.permButton)
 
         spinner.adapter = ArrayAdapter(this, android.R.layout.simple_spinner_dropdown_item, WifiBinder.TARGETS)
 
@@ -72,7 +78,7 @@ class MainActivity : Activity() {
         findViewById<Button>(R.id.loginButton).setOnClickListener { saveAndCheck() }
         findViewById<Button>(R.id.clearButton).setOnClickListener { confirmClear() }
         findViewById<Button>(R.id.stopButton).setOnClickListener { stopGuard() }
-        findViewById<Button>(R.id.permButton).setOnClickListener { requestNeededPermissions() }
+        permButton.setOnClickListener { requestNeededPermissions(includeNotifications = true) }
 
         auto.setOnCheckedChangeListener { _, checked ->
             val current = store.load() ?: return@setOnCheckedChangeListener
@@ -129,7 +135,7 @@ class MainActivity : Activity() {
     private fun runCheck(username: String, password: String, ssid: String) {
         if (!binder.hasLocationPermission()) {
             GuardRuntime.report("需要定位权限才能读取 Wi-Fi 名称")
-            requestNeededPermissions()
+            requestNeededPermissions(includeNotifications = false)
             return
         }
         worker.post {
@@ -184,35 +190,47 @@ class MainActivity : Activity() {
 
     private fun startGuardIfReady() {
         if (store.load()?.autoGuard != true) return
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            requestNeededPermissions()
+        if (needsNotificationPermission() && !askedNotificationPermission && !permissionRequestInFlight) {
+            askedNotificationPermission = true
+            requestNeededPermissions(includeNotifications = true)
         }
         GuardService.start(this)
     }
 
-    private fun requestNeededPermissions() {
+    private fun needsNotificationPermission(): Boolean =
+        Build.VERSION.SDK_INT >= 33 &&
+            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+
+    private fun requestNeededPermissions(includeNotifications: Boolean) {
+        if (permissionRequestInFlight) return
         val need = ArrayList<String>()
         if (checkSelfPermission(Manifest.permission.ACCESS_FINE_LOCATION) != PackageManager.PERMISSION_GRANTED) {
             need.add(Manifest.permission.ACCESS_FINE_LOCATION)
             need.add(Manifest.permission.ACCESS_COARSE_LOCATION)
         }
-        if (Build.VERSION.SDK_INT >= 33 &&
-            checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
+        if (includeNotifications && needsNotificationPermission()) {
             need.add(Manifest.permission.POST_NOTIFICATIONS)
+            askedNotificationPermission = true
         }
-        if (need.isNotEmpty()) requestPermissions(need.toTypedArray(), 42)
-        else toast("权限已就绪")
+        if (need.isNotEmpty()) {
+            permissionRequestInFlight = true
+            requestPermissions(need.toTypedArray(), 42)
+        } else {
+            refreshPermissionHint()
+            toast("权限已就绪")
+        }
     }
 
     override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
         super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        permissionRequestInFlight = false
         refreshPermissionHint()
         refreshSsidHint()
         if (binder.hasLocationPermission()) {
-            GuardRuntime.report("已获得定位权限，可读取 Wi-Fi 名称")
+            if (!loggedLocationGranted) {
+                loggedLocationGranted = true
+                GuardRuntime.report("已获得定位权限，可读取 Wi-Fi 名称")
+            }
             if (store.load()?.autoGuard == true) startGuardIfReady()
         } else {
             GuardRuntime.report("未授予定位权限，无法读取 Wi-Fi SSID")
@@ -220,7 +238,9 @@ class MainActivity : Activity() {
     }
 
     private fun refreshPermissionHint() {
-        permHint.text = if (binder.hasLocationPermission()) {
+        val granted = binder.hasLocationPermission()
+        permButton.visibility = if (granted) View.GONE else View.VISIBLE
+        permHint.text = if (granted) {
             "已获得定位权限。Android 读取 Wi-Fi 名称需要该权限，应用不会收集位置。"
         } else {
             "Android 要求授予定位权限后才能读取当前 Wi-Fi 名称（SSID）。请点击下方按钮授权，否则无法确认已连接 SZTU / SZTU-student。"
