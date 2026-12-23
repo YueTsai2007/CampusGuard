@@ -226,6 +226,7 @@ class App:ApplicationContext{
    string state=await Task.Run(()=>l.State(edit==null?cfg.User:edit.User));
    if(state=="different"&&edit==null){Report("已在线，但当前账号与保存账号不同");return;}
    if(edit==null&&state=="ok"){failures=0;Report(label+" 已认证");return;}
+   if(state=="speed_limit_error"&&edit==null){next=DateTime.UtcNow.AddSeconds(30);Report("学校查询过于频繁，稍后重试");return;}
    if(edit==null&&state!="not_online_error"){Report("校园网未返回明确状态，稍后重试");return;}
    string url=await Task.Run(()=>l.Page());
    if(url==null){Report("未确认北区联通页面，已跳过");return;}
@@ -237,11 +238,11 @@ class App:ApplicationContext{
     if(File.Exists(Config.file))File.Replace(temp,Config.file,null);else File.Move(temp,Config.file);
     cfg=edit;pass.Clear();Startup(start.Checked);
     failures=0;Report("配置已保存");
-    state=await Task.Run(()=>l.State(cfg.User));
    }
    
    if(state=="different"){Report("配置已保存，当前在线账号不同");return;}
    if(state=="ok"){Report("已保存 · 校园网已认证，未重复登录");return;}
+   if(state=="speed_limit_error"){next=DateTime.UtcNow.AddSeconds(30);Report(edit!=null?"配置已保存，学校接口限流，稍后自动重试":"学校查询过于频繁，稍后重试");return;}
    if(state!="not_online_error"){Report("认证状态未知，已跳过");return;}
    if(await Task.Run(()=>l.Internet())){Report(label+" 外网可用，未提交登录");return;}
    if(!manual&&paused)return;
