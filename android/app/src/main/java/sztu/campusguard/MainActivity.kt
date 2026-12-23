@@ -133,27 +133,28 @@ class MainActivity : Activity() {
             return
         }
         worker.post {
-            val link = binder.snapshot()
-            if (link == null) {
-                GuardRuntime.report("未连接 Wi-Fi")
-                return@post
-            }
-            val http = BoundPortalHttp(link.network)
-            val engine = GuardEngine(http, http, { GuardRuntime.append(it) }, Build.MODEL ?: "Android")
-            val outcome = engine.run(
-                GuardEngine.Request(
-                    wifiBound = true,
-                    ssid = link.ssid,
-                    targetSsid = ssid,
-                    ipv4 = link.ipv4,
-                    username = username,
-                    password = password,
-                    manual = true
+            GuardRuntime.withCheckLock {
+                val link = binder.snapshot()
+                if (link == null) {
+                    GuardRuntime.report("未连接 Wi-Fi")
+                    return@withCheckLock
+                }
+                val http = BoundPortalHttp(link.network)
+                val engine = GuardEngine(http, http, { GuardRuntime.append(it) }, Build.MODEL ?: "Android")
+                val outcome = engine.run(
+                    GuardEngine.Request(
+                        wifiBound = true,
+                        ssid = link.ssid,
+                        targetSsid = ssid,
+                        ipv4 = link.ipv4,
+                        username = username,
+                        password = password,
+                        manual = true
+                    )
                 )
-            )
-            GuardRuntime.report(outcome.message)
+                GuardRuntime.report(outcome.message)
+            }
         }
-        if (GuardRuntime.running) GuardService.checkNow(this)
     }
 
     private fun confirmClear() {

@@ -60,6 +60,11 @@ object PortalSignature {
     }
 
     fun extractAcId(html: String, path: String): String {
+        val loginPath = extractPortalLoginPath(html)
+        if (loginPath != null) {
+            val fromLogin = Regex("""[?&]ac_id=(\d+)""").find(loginPath)
+            if (fromLogin != null) return fromLogin.groupValues[1]
+        }
         val patterns = listOf(
             Regex("""(?i)name\s*=\s*["']ac_id["'][^>]*?value\s*=\s*["']([^"']+)["']"""),
             Regex("""(?i)value\s*=\s*["']([^"']+)["'][^>]*?name\s*=\s*["']ac_id["']"""),

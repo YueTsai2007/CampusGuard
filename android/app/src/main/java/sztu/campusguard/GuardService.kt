@@ -82,15 +82,16 @@ class GuardService : Service() {
         if (!manual && (now < nextAllowed || failures >= 3)) return
         busy = true
         try {
+            GuardRuntime.withCheckLock {
             val link = binder.snapshot()
             if (link == null) {
                 GuardRuntime.report("未连接 Wi-Fi")
-                return
+                return@withCheckLock
             }
             val engineHttp = BoundPortalHttp(link.network)
             if (!binder.hasLocationPermission()) {
                 GuardRuntime.report("需要定位权限才能读取 Wi-Fi 名称")
-                return
+                return@withCheckLock
             }
             val engine = GuardEngine(
                 portalHttp = engineHttp,
@@ -118,6 +119,7 @@ class GuardService : Service() {
                 failures++
                 nextAllowed = SystemClock.elapsedRealtime() + 120_000L
                 if (failures >= 3) GuardRuntime.report("连续失败 3 次，已暂停自动登录，请核对账号后重新保存")
+            }
             }
         } catch (e: Exception) {
             GuardRuntime.report("检测异常 " + e.javaClass.simpleName)

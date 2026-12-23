@@ -20,6 +20,10 @@ object GuardRuntime {
     @Volatile
     var running: Boolean = false
 
+    private val checkLock = Any()
+
+    fun <T> withCheckLock(block: () -> T): T = synchronized(checkLock, block)
+
     fun addListener(listener: (String, String) -> Unit) {
         listeners.add(listener)
         listener(lastStatus, logText())

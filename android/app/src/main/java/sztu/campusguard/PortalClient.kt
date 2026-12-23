@@ -118,7 +118,7 @@ class PortalClient(
         )
         val hmac = SrunCrypto.hmacMd5(challenge, password)
         val info = SrunCrypto.infoValue(fullUser, password, clientIp, acId, challenge)
-        val chksum = SrunCrypto.checksum(challenge, fullUser, hmac, clientIp, acId, info)
+        val chksum = SrunCrypto.checksum(challenge, fullUser, hmac, clientIp, acId, info, "200", "1")
         val name = deviceName.take(64).ifBlank { "Android" }
         val loginTs = clock()
         val loginUrl = portalBase + "/cgi-bin/srun_portal?" + query(
@@ -211,6 +211,9 @@ class PortalClient(
             (ecode.isBlank() || ecode == "0" || ecode.equals("ok", true))
         if (ok) return LoginResult(true, "学校已接受登录")
         val code = firstNonEmpty(error, res, ecode, "unknown")
+        if (code.equals("sign_error", true) || lower.contains("sign_error")) {
+            return LoginResult(false, "学校拒绝：签名校验失败 sign_error", "sign_error")
+        }
         return LoginResult(false, "登录失败：$code", code)
     }
 

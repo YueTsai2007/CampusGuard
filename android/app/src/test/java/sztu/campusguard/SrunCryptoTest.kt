@@ -26,8 +26,10 @@ class SrunCryptoTest {
         val hm = SrunCrypto.hmacMd5(ch, "secret-password")
         val info = SrunCrypto.infoValue(user, "secret-password", "172.19.3.21", "1", ch)
         val chk = SrunCrypto.checksum(ch, user, hm, "172.19.3.21", "1", info)
-        assertEquals(refSha1(ch + user + hm + ch + "172.19.3.21" + ch + "1" + ch + info + ch), chk)
-        assertEquals("889b3dcac785822420917fa9f0e04b4ca3b0dc53", chk)
+        val expected = ch + user + ch + hm + ch + "1" + ch + "172.19.3.21" + ch + "200" + ch + "1" + ch + info
+        assertEquals(refSha1(expected), chk)
+        assertEquals("c0c6928f91a2ea59c15ff5ec6b17ab3fbc0f65ea", chk)
+        assertTrue(info.startsWith("{SRBX1}"))
     }
 
     @Test

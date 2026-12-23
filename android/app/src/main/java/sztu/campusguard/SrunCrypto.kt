@@ -38,8 +38,28 @@ object SrunCrypto {
         return toHex(md.digest(text.toByteArray(StandardCharsets.UTF_8)))
     }
 
-    fun checksum(challenge: String, username: String, hmacMd5: String, ip: String, acId: String, info: String): String {
-        val s = challenge + username + hmacMd5 + challenge + ip + challenge + acId + challenge + info + challenge
+    /**
+     * SRunCGIAuthIntfSvr V1.18 checksum used by the SZTU portal:
+     * SHA1(token+username + token+hmd5 + token+ac_id + token+ip + token+n + token+type + token+info)
+     * where info is the full `{SRBX1}...` string.
+     */
+    fun checksum(
+        challenge: String,
+        username: String,
+        hmacMd5: String,
+        ip: String,
+        acId: String,
+        info: String,
+        n: String = "200",
+        type: String = "1"
+    ): String {
+        val s = challenge + username +
+            challenge + hmacMd5 +
+            challenge + acId +
+            challenge + ip +
+            challenge + n +
+            challenge + type +
+            challenge + info
         return sha1Hex(s)
     }
 
