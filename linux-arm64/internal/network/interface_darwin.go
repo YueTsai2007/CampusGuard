@@ -12,20 +12,9 @@ func isWireless(name string, flags net.Flags) bool {
 	if strings.HasPrefix(lower, "awdl") || strings.HasPrefix(lower, "llw") || strings.HasPrefix(lower, "ap") {
 		return false
 	}
-	o := runCommand(name, "networksetup", "-getairportnetwork", name)
-	if o.err == nil {
-		return true
-	}
-	combined := o.stdout + "\n" + o.stderr
-	l := strings.ToLower(combined)
-	if strings.Contains(l, "wi-fi") || strings.Contains(l, "airport") || strings.Contains(l, "not associated") {
-		return true
-	}
-	sum := runCommand(name, "ipconfig", "getsummary", name)
-	if sum.err == nil && (strings.Contains(sum.stdout, "SSID") || strings.Contains(strings.ToLower(sum.stdout), "airport")) {
-		return true
-	}
-	return false
+	return darwinIsWireless(name, func(cmd string, args ...string) cmdOutcome {
+		return runCommand(name, cmd, args...)
+	})
 }
 
 func readOperState(name string, flags net.Flags) string {
