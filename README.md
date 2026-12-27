@@ -42,9 +42,9 @@ Windows 校园网自动登录工具（1.3.0），适配深澜北区联通页面�
 
 预编译包：
 
-- [CampusGuard-linux-arm64.tar.gz](release/CampusGuard-linux-arm64.tar.gz)（SHA-256：`3fbfc54574d4d6829072c3038428b3da7e03887fd20937406ca0fe53125f9f3f`）
-- [CampusGuard-linux-amd64.tar.gz](release/CampusGuard-linux-amd64.tar.gz)（SHA-256：`33f655b22b012e80586734cdd8ab9f3ca0d6b19595b5ea1fc5a9d8c580123293`）
-- [CampusGuard-darwin-arm64.tar.gz](release/CampusGuard-darwin-arm64.tar.gz)（SHA-256：`91a2b8adddb1e4ce1fc75db2d504c372c1d1216470a57cf065756bbe8a75ecc4`）
+- [CampusGuard-linux-arm64.tar.gz](release/CampusGuard-linux-arm64.tar.gz)（SHA-256：`9a626fe1424b99f2e52c45c9bb4af2c018b52049086cf494c8499dc59b82bb15`）
+- [CampusGuard-linux-amd64.tar.gz](release/CampusGuard-linux-amd64.tar.gz)（SHA-256：`ef6766a29b77a8729445c4f13ead51dee9989974863a4452a2f9a610cdb06273`）
+- [CampusGuard-darwin-arm64.tar.gz](release/CampusGuard-darwin-arm64.tar.gz)（SHA-256：`71af48fe7c5d385ec620c19818caf5f58e3a51a2132a946cb39a044d3cefd1fb`）
 
 部署步骤见包内 `DEPLOY.md` 或 [`linux-arm64/docs/DEPLOY.md`](linux-arm64/docs/DEPLOY.md)。
 
