@@ -47,7 +47,7 @@ tar -xzf CampusGuard-linux-arm64.tar.gz && cd CampusGuard-linux-arm64 && sudo ba
 tar -xzf CampusGuard-linux-amd64.tar.gz && cd CampusGuard-linux-amd64 && sudo bash install.sh
 ```
 
-脚本会检查架构（`x86_64`/`amd64` 或 `aarch64`/`arm64`）、创建 `campusguard` 系统用户与目录、安装二进制和 systemd 单元，并执行 `systemctl enable campusguard` 与 `systemctl restart campusguard`，确保升级后新二进制立即生效。已有 `/etc/campusguard/config.json` 不会被覆盖。安装完成后可在本机打开 `http://127.0.0.1:17219`。
+脚本会检查架构（`x86_64`/`amd64` 或 `aarch64`/`arm64`），并读取二进制的 ELF 头确认与本机一致；混用 amd64/arm64 包时会在做任何修改前报错退出，不会覆盖已安装的程序。随后创建 `campusguard` 系统用户与目录、安装二进制和 systemd 单元，并执行 `systemctl enable campusguard` 与 `systemctl restart campusguard`，确保升级后新二进制立即生效。已有 `/etc/campusguard/config.json` 不会被覆盖。安装完成后可在本机打开 `http://127.0.0.1:17219`。
 
 仓库内也可从源码目录安装（需先构建二进制）：
 
@@ -56,7 +56,7 @@ bash linux-arm64/scripts/build-all.sh
 sudo bash linux-arm64/deploy/install.sh
 ```
 
-非目标架构仅测试安装流程时可加 `--force`。卸载：
+同时存在多个平台的构建产物时，脚本会选择与本机架构一致的那个。非 amd64/arm64 架构仅测试安装流程时可加 `--force`，它不会跳过 amd64 与 arm64 之间的二进制校验。卸载：
 
 ```bash
 sudo bash install.sh --uninstall
@@ -81,7 +81,7 @@ bash install-macos.sh --uninstall
 bash install-macos.sh --uninstall --purge
 ```
 
-SSID 读取依次尝试 `networksetup -getairportnetwork <iface>` 与 `ipconfig getsummary <iface>`。macOS Sonoma/Sequoia 若未向命令行授予定位权限，系统可能返回 `<redacted>`，此时无线模式会跳过本轮并报告权限不足。接口绑定使用源 IPv4 与 `IP_BOUND_IF`，不使用 Linux 的 `SO_BINDTODEVICE`。
+网卡类型（有线/无线）以 `networksetup -listallhardwareports` 的硬件端口为准。SSID 读取依次尝试 `networksetup -getairportnetwork <iface>` 与 `ipconfig getsummary <iface>`。macOS Sonoma/Sequoia 若未向命令行授予定位权限，系统可能返回 `<redacted>`，此时无线模式会跳过本轮并报告权限不足。接口绑定使用源 IPv4 与 `IP_BOUND_IF`，不使用 Linux 的 `SO_BINDTODEVICE`。
 
 ### 2.1 安装二进制
 

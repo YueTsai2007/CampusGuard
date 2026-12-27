@@ -25,7 +25,8 @@ usage() {
   sudo bash install.sh --uninstall [--purge]
 
 选项:
-  --force      在非 amd64/x86_64/arm64/aarch64 架构上继续安装（仅用于测试）
+  --force      在非 amd64/x86_64/arm64/aarch64 架构上继续安装（仅用于测试）；
+               不会跳过 amd64 与 arm64 之间的二进制架构校验
   --uninstall  停止并禁用服务，移除二进制与 systemd 单元；默认保留 /etc/campusguard
   --purge      与 --uninstall 一起使用时，同时删除 /etc/campusguard
   -h, --help   显示本帮助
@@ -43,14 +44,36 @@ need_root() {
   fi
 }
 
+# 输出本机架构（arm64 / amd64），其他架构输出空字符串。
+host_arch() {
+  case "$(uname -m)" in
+    aarch64|arm64) echo arm64 ;;
+    x86_64|amd64) echo amd64 ;;
+  esac
+}
+
+# 读取 ELF 头中的 e_machine，输出 arm64 / amd64；无法识别时输出 unknown。
+binary_arch() {
+  local header
+  header="$(od -An -v -tx1 -N20 "$1" | tr -d ' \n')"
+  # 7f454c46=ELF，02=64 位，01=小端；第 18-19 字节为 e_machine。
+  if [[ "${header:0:12}" != "7f454c460201" ]]; then
+    echo unknown
+    return 0
+  fi
+  case "${header:36:4}" in
+    b700) echo arm64 ;;
+    3e00) echo amd64 ;;
+    *) echo unknown ;;
+  esac
+}
+
 check_arch() {
   local arch
+  if [[ -n "$(host_arch)" ]]; then
+    return 0
+  fi
   arch="$(uname -m)"
-  case "${arch}" in
-    aarch64|arm64|x86_64|amd64)
-      return 0
-      ;;
-  esac
   if [[ "${FORCE}" -eq 1 ]]; then
     echo "警告: 当前架构为 ${arch}，已使用 --force 继续。"
     return 0
@@ -69,18 +92,42 @@ find_first() {
   return 1
 }
 
+check_binary_arch() {
+  local host bin
+  host="$(host_arch)"
+  # 其他架构只有加 --force 才会走到这里，没有可比对的目标。
+  if [[ -z "${host}" ]]; then
+    return 0
+  fi
+  bin="$(binary_arch "${BIN_SRC}")"
+  if [[ "${bin}" == "unknown" ]]; then
+    die "${BIN_SRC} 不是可识别的 Linux amd64/arm64 可执行文件，未做任何修改。"
+  fi
+  if [[ "${bin}" != "${host}" ]]; then
+    die "二进制架构为 ${bin}，与本机架构 ${host} 不匹配，未做任何修改。请改用 CampusGuard-linux-${host}.tar.gz。"
+  fi
+}
+
 locate_files() {
-  BIN_SRC="$(find_first \
-    "${SCRIPT_DIR}/campusguard" \
-    "${SCRIPT_DIR}/campusguard-linux-arm64" \
-    "${SCRIPT_DIR}/campusguard-linux-amd64" \
-    "${SCRIPT_DIR}/../release/campusguard-linux-arm64" \
-    "${SCRIPT_DIR}/../release/campusguard-linux-amd64" \
-    "${SCRIPT_DIR}/../release/campusguard" \
-    "${SCRIPT_DIR}/release/campusguard-linux-arm64" \
-    "${SCRIPT_DIR}/release/campusguard-linux-amd64" \
-    "${SCRIPT_DIR}/release/campusguard"
-  )" || die "未找到 campusguard 二进制（相对于 ${SCRIPT_DIR}）。仓库内请先执行: bash linux-arm64/scripts/build-all.sh"
+  local arch
+  local -a arches candidates
+  arch="$(host_arch)"
+  if [[ -n "${arch}" ]]; then
+    arches=("${arch}")
+  else
+    arches=(arm64 amd64)
+  fi
+  candidates=("${SCRIPT_DIR}/campusguard")
+  for arch in "${arches[@]}"; do
+    candidates+=(
+      "${SCRIPT_DIR}/campusguard-linux-${arch}"
+      "${SCRIPT_DIR}/../release/campusguard-linux-${arch}"
+      "${SCRIPT_DIR}/release/campusguard-linux-${arch}"
+    )
+  done
+  candidates+=("${SCRIPT_DIR}/../release/campusguard" "${SCRIPT_DIR}/release/campusguard")
+  BIN_SRC="$(find_first "${candidates[@]}")" ||
+    die "未找到适用于本机的 campusguard 二进制（相对于 ${SCRIPT_DIR}）。仓库内请先执行: bash linux-arm64/scripts/build-all.sh"
   BIN_SRC="$(cd "$(dirname "${BIN_SRC}")" && pwd)/$(basename "${BIN_SRC}")"
 
   SERVICE_SRC="$(find_first \
@@ -135,6 +182,7 @@ do_install() {
     die "未检测到正在运行的 systemd，无法安装并启用 campusguard.service。"
   fi
   locate_files
+  check_binary_arch
 
   echo "使用二进制: ${BIN_SRC}"
   echo "使用服务单元: ${SERVICE_SRC}"
@@ -184,35 +232,42 @@ do_uninstall() {
   fi
 }
 
-while [[ $# -gt 0 ]]; do
-  case "$1" in
-    --force)
-      FORCE=1
-      ;;
-    --uninstall)
-      UNINSTALL=1
-      ;;
-    --purge)
-      PURGE=1
-      ;;
-    -h|--help)
-      usage
-      exit 0
-      ;;
-    *)
-      usage >&2
-      die "未知参数: $1"
-      ;;
-  esac
-  shift
-done
+main() {
+  while [[ $# -gt 0 ]]; do
+    case "$1" in
+      --force)
+        FORCE=1
+        ;;
+      --uninstall)
+        UNINSTALL=1
+        ;;
+      --purge)
+        PURGE=1
+        ;;
+      -h|--help)
+        usage
+        exit 0
+        ;;
+      *)
+        usage >&2
+        die "未知参数: $1"
+        ;;
+    esac
+    shift
+  done
 
-if [[ "${PURGE}" -eq 1 && "${UNINSTALL}" -eq 0 ]]; then
-  die "--purge 只能与 --uninstall 一起使用。"
-fi
+  if [[ "${PURGE}" -eq 1 && "${UNINSTALL}" -eq 0 ]]; then
+    die "--purge 只能与 --uninstall 一起使用。"
+  fi
 
-if [[ "${UNINSTALL}" -eq 1 ]]; then
-  do_uninstall
-else
-  do_install
+  if [[ "${UNINSTALL}" -eq 1 ]]; then
+    do_uninstall
+  else
+    do_install
+  fi
+}
+
+# 被 source 时只加载函数，供测试使用。
+if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then
+  main "$@"
 fi
